@@ -322,7 +322,7 @@ public struct DayReport: Equatable, Sendable {
                                       source: title == nil ? nil : place, category: call.category)
             }
             if var last = runs.last, lastKind == .active, last.category == c, s.start - last.end < mergeGap,
-               (last.call != nil) == (part != nil),
+               (last.call != nil) == (part != nil), part == nil || last.title == call?.title,
                part != nil || (last.appBundleID == s.appBundleID && last.domain == s.domain) {
                 last.end = max(last.end, s.end)
                 last.duration += s.duration
@@ -408,13 +408,49 @@ public struct DayReport: Equatable, Sendable {
             }
             open = true
         }
-        return runs.filter { $0.last!.end - $0.first!.start >= minCall }.map { run in
+        // Back-to-back Slack huddles keep the mic on (Chrome lets go of it for
+        // under a second), so a run is split where the huddle window shows
+        // someone new: one huddle at a time, so a new name is a new huddle.
+        func huddles(_ run: [Segment]) -> [[Segment]] {
+            var pieces: [[Segment]] = [[]]
+            var current: String?
+            for s in run {
+                if let p = Titles.callPeople(host: s.host, title: s.title) {
+                    if let c = current, c != p, !pieces[pieces.count - 1].isEmpty {
+                        // The nameless window that opens as you join goes with the new huddle.
+                        var carry: [Segment] = []
+                        while let last = pieces[pieces.count - 1].last, Titles.isCallWindow(appBundleID: last.appBundleID, host: last.host, title: last.title),
+                              Titles.callPeople(host: last.host, title: last.title) == nil {
+                            carry.insert(pieces[pieces.count - 1].removeLast(), at: 0)
+                        }
+                        if pieces[pieces.count - 1].isEmpty { pieces.removeLast() }
+                        pieces.append(carry)
+                    }
+                    current = p
+                }
+                pieces[pieces.count - 1].append(s)
+            }
+            return pieces.filter { !$0.isEmpty }
+        }
+        return runs.filter { $0.last!.end - $0.first!.start >= minCall }.flatMap(huddles).map { run in
             let names = run.map { Titles.callName(appBundleID: $0.appBundleID, appName: $0.appName, host: $0.host, title: $0.title) }
             var time: [String: Int64] = [:]
             for (s, n) in zip(run, names) where !n.hasPrefix("Call in ") { time[n, default: 0] += s.duration }
             let name = names.first { time[$0] == time.values.max() } ?? names[0]
-            // Who was on it, from a huddle window; only when the call is the huddle.
-            let people = name == "Slack huddle" ? run.lazy.compactMap { Titles.callPeople(host: $0.host, title: $0.title) }.first : nil
+            // Who was on it, from the huddle windows, most time first; only
+            // when the call is the huddle.
+            var who: [String: Int64] = [:]
+            var order: [String] = []
+            if name == "Slack huddle" {
+                for s in run {
+                    for p in (Titles.callPeople(host: s.host, title: s.title) ?? "").components(separatedBy: ", ") where !p.isEmpty {
+                        if who[p] == nil { order.append(p) }
+                        who[p, default: 0] += s.duration
+                    }
+                }
+            }
+            let ranked = order.enumerated().sorted { who[$0.element]! != who[$1.element]! ? who[$0.element]! > who[$1.element]! : $0.offset < $1.offset }.map(\.element)
+            let people = ranked.isEmpty ? nil : ranked.prefix(2).joined(separator: ", ") + (ranked.count > 2 ? " +\(ranked.count - 2)" : "")
             return Call(start: run.first!.start, end: run.last!.end, name: name, people: people, segmentIDs: run.map(\.id))
         }
     }

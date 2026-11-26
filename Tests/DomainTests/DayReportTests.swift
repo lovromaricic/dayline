@@ -288,6 +288,29 @@ extension DayReportTests {
 }
 
 extension DayReportTests {
+    @Test mutating func backToBackHuddlesAreSeparateCalls() {
+        // The mic never goes off between them; the huddle window's name changes.
+        let r = report([
+            seg(at(8), at(8, 5), "chrome", title: "Alex (DM) - Acme", call: true),
+            seg(at(8, 5), at(8, 10), "chrome", title: "mrsick - Acme - Slack", call: true),
+            seg(at(8, 10), at(8, 40), "figma", title: "Onboarding – Figma", call: true),
+            seg(at(8, 40), at(8, 41), "chrome", title: "- Acme - Slack", call: true),
+            seg(at(8, 41), at(8, 50), "chrome", title: "Enes - Acme - Slack", call: true),
+            seg(at(8, 50), at(9, 30), "figma", title: "Onboarding – Figma", call: true),
+        ])
+        #expect(r.calls.map(\.people) == ["mrsick", "Enes"])
+        #expect(r.calls.map(\.start) == [at(8), at(8, 40)])
+        #expect(r.blocks.map(\.title) == ["Slack huddle with mrsick", "Slack huddle with Enes"])
+    }
+
+    @Test mutating func aHuddleWithSeveralPeopleNamesThemMostTimeFirst() {
+        let r = report([
+            seg(at(8), at(8, 5), "chrome", title: "Rea, Dora, Sam - Acme - Slack", call: true),
+            seg(at(8, 5), at(8, 30), "figma", title: "Onboarding – Figma", call: true),
+        ])
+        #expect(r.calls.first?.people == "Rea, Dora +1")
+    }
+
     @Test mutating func aBlockShowsItsNote() {
         var segs = [seg(at(9), at(9, 20)), seg(at(9, 20), at(9, 40)), seg(at(10), at(10, 20), "figma")]
         segs[1].note = "Loan flow errors"
