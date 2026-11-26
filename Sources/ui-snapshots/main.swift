@@ -389,3 +389,63 @@ if realDay {
         }
     }
 }
+
+// --video: the states of the portfolio video at 2x, drawn in a real hosting
+// view: the day filling in, a block picked and recategorized, week, month,
+// and the Projects page with billable hours.
+if CommandLine.arguments.contains("--video") {
+    MainActor.assumeIsolated {
+        let dir = out.appending(path: "video")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func shoot<V: View>(_ name: String, _ view: V, height: CGFloat = 716, wait: Double = 0.4) {
+            let host = NSHostingView(rootView: view.frame(width: 1200, height: height))
+            let win = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1200, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(wait))
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2400, pixelsHigh: Int(height) * 2, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = host.bounds.size
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try! rep.representation(using: .png, properties: [:])!.write(to: dir.appending(path: "\(name).png"))
+            win.orderOut(nil)
+        }
+        // Before the fix, the Apple docs block reads as Browsing.
+        func browsingFirst(_ s: Segment) -> CategoryResolution {
+            let c = s.host == "developer.apple.com" ? ActivityCategory.browsing : homeCategory(s)
+            return CategoryResolution(category: c, guess: c, edited: false)
+        }
+        func dayAt(_ t: Int64) -> DayReport {
+            let segs = homeDay.filter { $0.start < t }.map { s -> Segment in var c = s; c.end = min(c.end, t); return c }
+            return DayReport(segments: segs, dayStart: dayStart, now: t, resolve: browsingFirst)
+        }
+        var i = 0
+        for t in stride(from: at(8, 40), through: now, by: 300) {
+            shoot(String(format: "fill-%03d", i), HomeView(viewModel: HomeViewModel(report: dayAt(t))), wait: 0.15)
+            i += 1
+        }
+        let full = dayAt(now)
+        shoot("day", HomeView(viewModel: HomeViewModel(report: full)))
+        let picked = HomeViewModel(report: full)
+        picked.selection = full.blocks.first { $0.host == "developer.apple.com" }!.id
+        shoot("day-selected", HomeView(viewModel: picked))
+        let changed = HomeViewModel(report: correctedReport)
+        changed.selection = corrected.id
+        shoot("day-changed", HomeView(viewModel: changed))
+        shoot("week", HomeView(viewModel: weekVM))
+        shoot("month", HomeView(viewModel: monthVM))
+        let s = SettingsViewModel()
+        s.section = .projects
+        s.clients = [Client(id: 1, name: "Acme", currency: "EUR", rate: 60), Client(id: 2, name: "Northwind", currency: "EUR", rate: 50)]
+        s.projects = [krediti, georgeApp,
+                      Project(id: 3, name: "Website", clientID: 2, clientName: "Northwind", clientRate: 50, clientCurrency: "EUR"),
+                      Project(id: 4, name: "Dayline")]
+        s.projectRules = [projectRule, ProjectRule(id: 2, projectID: 1, kind: .titleContains, pattern: "Signup flow", createdAt: at(8, 0))]
+        s.projectMonth = [1: 22 * 3600 + 600, 2: 12 * 3600 + 600, 3: 14 * 3600 + 1800, 4: 6 * 3600 + 3000]
+        shoot("projects", SettingsView(viewModel: s))
+        s.openProject = 1
+        shoot("projects-open", SettingsView(viewModel: s))
+        print("wrote \(i) fill frames and the states to \(dir.path)")
+    }
+    exit(0)
+}
